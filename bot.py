@@ -242,13 +242,13 @@ def enviar_noticia(n, etiqueta):
     link = link_original(n["link"])
     foto = foto_da_materia(link) if link != n["link"] else None
 
-    texto_wpp = f"*{etiqueta}*\n\n{n['titulo']}\n\n🔗 {link}"
+    texto_wpp = f"*KIQ NEWS INFORMA📰*\n*{etiqueta}*\n\n{n['titulo']}\n\n🔗 {link}"
     botao = json.dumps({"inline_keyboard": [[{
         "text": "📲 Enviar no WhatsApp",
         "url": "https://wa.me/?text=" + urllib.parse.quote(texto_wpp),
     }]]})
     texto_tg = (
-        f"<b>{esc(etiqueta)}</b>\n\n{esc(n['titulo'])}\n\n"
+        f"<b>KIQ NEWS INFORMA📰</b>\n<b>{esc(etiqueta)}</b>\n\n{esc(n['titulo'])}\n\n"
         f"📰 {esc(n['fonte'])} · <a href=\"{esc(link)}\">abrir notícia</a>"
     )
 
