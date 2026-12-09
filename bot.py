@@ -7,6 +7,7 @@ import json
 import os
 import re
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -120,8 +121,12 @@ def mandar_telegram(texto, botao_url=None):
     req = urllib.request.Request(
         f"https://api.telegram.org/bot{TOKEN}/sendMessage", data=corpo
     )
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        detalhe = e.read().decode(errors="replace")
+        raise SystemExit(f"Telegram recusou a mensagem ({e.code}): {detalhe}")
 
 
 def esc(t):
