@@ -1,8 +1,11 @@
 """
 Bot "Mercado da Bola"
-Busca noticias de transferencias no Google Noticias e manda no seu Telegram,
-com um botao que abre o WhatsApp com a mensagem ja escrita.
+- Corinthians, Palmeiras, Sao Paulo e Santos: TODAS as noticias
+- Outros grandes do Brasileirao: so CHEGADAS de jogadores confirmadas
+Manda no Telegram (com foto) e um botao que abre o WhatsApp com o texto
+e o link original da materia (o WhatsApp gera a previa com a foto).
 """
+import html
 import json
 import os
 import re
@@ -13,86 +16,114 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 
-# ----------------- CONFIGURACAO -----------------
+# ======================= CONFIGURACAO =======================
 TOKEN = os.environ["TELEGRAM_TOKEN"]
 CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 
-# O que buscar no Google Noticias (pode mudar pela variavel BUSCA no GitHub)
 PORTAIS = [
     "ge.globo.com", "espn.com.br", "lance.com.br", "uol.com.br/esporte",
     "gazetaesportiva.com", "terra.com.br/esportes", "cnnbrasil.com.br/esportes",
     "trivela.com.br", "goal.com", "itatiaia.com.br", "meutimao.com.br",
-    "colunadofla.com", "nosso-palestra.com.br", "torcedores.com",
+    "nosso-palestra.com.br", "arquibancadatricolor.com.br", "santosfc.com.br",
+    "corinthians.com.br", "palmeiras.com.br", "saopaulofc.net",
+    "torcedores.com", "colunadofla.com",
 ]
-BUSCA = os.environ.get("BUSCA") or (
-    "(oficializa OR anuncia OR assina OR contratação OR reforço OR renova) ("
-    + " OR ".join("site:" + p for p in PORTAIS) + ") when:1d"
-)
 
-# O TITULO precisa ter uma palavra de confirmacao oficial...
-PALAVRAS_OFICIAL = [
-    "oficializa", "oficial", "anuncia", "assina", "here we go",
-    "novo reforco", "apresenta", "acerto confirmado", "e do ", "fecha com",
-    "renova", "confirma",
+# Os 4 de SP: recebe TUDO. (nomes / apelidos que aparecem nos titulos)
+CLUBES_SP = {
+    "Corinthians": {"emoji": "⚫⚪", "nomes": ["corinthians", "timao"]},
+    "Palmeiras": {"emoji": "🟢⚪", "nomes": ["palmeiras", "verdao"]},
+    "São Paulo": {"emoji": "🔴⚪⚫", "nomes": ["sao paulo", "spfc", "tricolor paulista"]},
+    "Santos": {"emoji": "⚪⚫", "nomes": ["santos", "peixe"]},
+}
+
+# Outros grandes: so chegada de jogador confirmada
+GRANDES = {
+    "Flamengo": ["flamengo", "mengao"],
+    "Fluminense": ["fluminense", "flu"],
+    "Vasco": ["vasco"],
+    "Botafogo": ["botafogo", "fogao"],
+    "Grêmio": ["gremio"],
+    "Internacional": ["internacional", "colorado"],
+    "Atlético-MG": ["atleticomg", "atletico mineiro", "galo"],
+    "Cruzeiro": ["cruzeiro", "raposa"],
+    "Bahia": ["bahia"],
+}
+
+# Palavras de confirmacao oficial
+OFICIAL = [
+    "oficializa", "oficial", "anuncia", "assina", "acerto confirmado",
+    "e apresentado", "apresenta", "confirma", "fecha com", "novo reforco",
+    "here we go",
 ]
-# ...E uma palavra de mercado
-PALAVRAS_MERCADO = [
-    "contrat", "reforco", "saida", "renova", "emprest", "acerto", "transfer",
-    "tecnico", "treinador", "atacante", "zagueiro", "meia", "volante",
-    "lateral", "goleiro", "centroavante", "ponta", "jogador", "meiaatacante",
-    "here we go", "venda", "compra", "chega", "dispensa", "rescis",
+# Palavras de CHEGADA
+CHEGADA = [
+    "contrat", "reforco", "chega", "acerta com", "assina com", "anuncia o",
+    "anuncia a chegada", "apresentado", "novo jogador", "emprestimo",
 ]
-# Descarta titulos de especulacao
-PALAVRAS_BOATO = {
+# Se tiver isso, NAO e chegada de jogador
+NAO_CHEGADA = [
+    "saida", "deixa", "rescis", "dispensa", "vende", "venda",
+    "tecnico", "treinador", "diretor", "auxiliar", "patrocin", "feminin",
+    "sub20", "sub17", "base",
+]
+# Especulacao (so vale pros outros grandes; dos 4 de SP chega tudo)
+BOATO = {
     "sonda", "interesse", "negocia", "negociacao", "negociacoes", "proposta",
     "pode", "quer", "especula", "rumor", "avalia", "mira", "estuda", "perto",
     "encaminha", "encaminhado", "deve", "sondagem", "alvo",
 }
 
-# Deixe vazio para todos os clubes, ou ex: "Corinthians,Palmeiras"
-CLUBES = [c.strip() for c in os.environ.get("CLUBES", "").split(",") if c.strip()]
-
 ARQUIVO_VISTOS = "vistos.json"
-MAX_POR_RODADA = 5   # evita flood se acumular muita noticia
-MAX_VISTOS = 800     # tamanho maximo do historico
-# ------------------------------------------------
-
-FEED = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
-    {"q": BUSCA, "hl": "pt-BR", "gl": "BR", "ceid": "BR:pt-419"}
-)
+MAX_POR_RODADA = 8
+MAX_VISTOS = 1500
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"
+# ============================================================
 
 
 def normalizar(texto):
     texto = unicodedata.normalize("NFKD", texto.lower())
     texto = "".join(c for c in texto if not unicodedata.combining(c))
-    return re.sub(r"[^a-z0-9 ]", "", texto)
+    return " " + re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]", "", texto)).strip() + " "
+
+
+def tem(titulo_norm, palavras):
+    # casa pelo comeco da palavra: "contrat" pega "contratacao", "galo" nao pega "regalo"
+    return any(" " + normalizar(p).strip() in titulo_norm for p in palavras)
 
 
 def chave_titulo(titulo):
-    # mesma noticia em portais diferentes costuma ter titulo parecido
-    return normalizar(titulo)[:70]
+    return normalizar(titulo).strip()[:70]
 
 
-def baixar(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return r.read()
+def baixar(url, dados=None, headers=None, timeout=20):
+    h = {"User-Agent": UA}
+    h.update(headers or {})
+    req = urllib.request.Request(url, data=dados, headers=h)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read(), r.geturl()
 
 
-def ler_noticias():
-    raiz = ET.fromstring(baixar(FEED))
+def busca_google(consulta):
+    q = f"{consulta} ({' OR '.join('site:' + p for p in PORTAIS)}) when:1d"
+    return "https://news.google.com/rss/search?" + urllib.parse.urlencode(
+        {"q": q, "hl": "pt-BR", "gl": "BR", "ceid": "BR:pt-419"}
+    )
+
+
+def ler_feed(url):
+    raiz = ET.fromstring(baixar(url)[0])
     noticias = []
     for item in raiz.iter("item"):
-        titulo_completo = (item.findtext("title") or "").strip()
+        titulo = html.unescape((item.findtext("title") or "").strip())
         fonte_tag = item.find("source")
         fonte = fonte_tag.text.strip() if fonte_tag is not None and fonte_tag.text else ""
-        titulo = titulo_completo
         if fonte and titulo.endswith(" - " + fonte):
             titulo = titulo[: -len(" - " + fonte)]
         try:
-            data = parsedate_to_datetime(item.findtext("pubDate"))
+            data = parsedate_to_datetime(item.findtext("pubDate")).timestamp()
         except Exception:
-            data = None
+            data = 0
         noticias.append({
             "id": (item.findtext("guid") or item.findtext("link") or titulo).strip(),
             "titulo": titulo,
@@ -100,69 +131,142 @@ def ler_noticias():
             "link": (item.findtext("link") or "").strip(),
             "data": data,
         })
-    noticias.sort(key=lambda n: n["data"].timestamp() if n["data"] else 0)
-    return noticias  # da mais antiga para a mais nova
+    return noticias
 
 
-def passa_filtro(noticia):
-    bruto = noticia["titulo"].lower()
-    titulo = normalizar(noticia["titulo"])
+# ---------- classificacao ----------
+NAO_CLUBE = ["governo de sao paulo", "estado de sao paulo", "prefeitura de sao paulo",
+             "cidade de sao paulo", "prefeitura de santos", "porto de santos"]
+
+
+def clube_sp(titulo_norm):
+    for nome, info in CLUBES_SP.items():
+        if nome in ("São Paulo", "Santos") and tem(titulo_norm, NAO_CLUBE):
+            continue
+        if tem(titulo_norm, info["nomes"]):
+            return nome
+    return None
+
+
+def chegada_grande(titulo_norm, bruto):
     if "?" in bruto:
-        return False
-    if not any(normalizar(p) in titulo for p in PALAVRAS_OFICIAL):
-        return False
-    if not any(p in titulo for p in PALAVRAS_MERCADO):
-        return False
-    if PALAVRAS_BOATO & set(titulo.split()):
-        return False
-    if CLUBES and not any(normalizar(c) in titulo for c in CLUBES):
-        return False
-    return True
+        return None
+    clube = next((c for c, nomes in GRANDES.items() if tem(titulo_norm, nomes)), None)
+    if not clube:
+        return None
+    if not tem(titulo_norm, OFICIAL) or not tem(titulo_norm, CHEGADA):
+        return None
+    if tem(titulo_norm, NAO_CHEGADA) or BOATO & set(titulo_norm.split()):
+        return None
+    return clube
 
 
-def mandar_telegram(texto, botao_url=None):
-    dados = {
-        "chat_id": CHAT_ID,
-        "text": texto,
-        "parse_mode": "HTML",
-        "disable_web_page_preview": False,
-    }
-    if botao_url:
-        dados["reply_markup"] = json.dumps(
-            {"inline_keyboard": [[{"text": "📲 Enviar no WhatsApp", "url": botao_url}]]}
-        )
+def classificar(n):
+    t = normalizar(n["titulo"])
+    sp = clube_sp(t)
+    if sp:
+        info = CLUBES_SP[sp]
+        return f"{info['emoji']} {sp.upper()}"
+    if chegada_grande(t, n["titulo"]):
+        return "🔁 MERCADO DA BOLA"
+    return None
+
+
+# ---------- link original + foto ----------
+def link_original(link_google):
+    """Converte o link do Google Noticias no link real da materia."""
+    try:
+        m = re.search(r"/articles/([^?/]+)", link_google)
+        if not m:
+            return link_google
+        art_id = m.group(1)
+        pagina = baixar(f"https://news.google.com/articles/{art_id}")[0].decode("utf-8", "replace")
+        sg = re.search(r'data-n-a-sg="([^"]+)"', pagina)
+        ts = re.search(r'data-n-a-ts="([^"]+)"', pagina)
+        if not sg or not ts:
+            return link_google
+        pedido = [
+            "Fbv4je",
+            f'["garturlreq",[["X","X",["X","X"],null,null,1,1,"US:en",null,1,null,null,null,null,null,0,1],'
+            f'"X","X",1,[1,1,1],1,1,null,0,0,null,0],"{art_id}",{ts.group(1)},"{sg.group(1)}"]',
+        ]
+        corpo = "f.req=" + urllib.parse.quote(json.dumps([[pedido]]))
+        resp = baixar(
+            "https://news.google.com/_/DotsSplashUi/data/batchexecute",
+            dados=corpo.encode(),
+            headers={"Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"},
+        )[0].decode("utf-8", "replace")
+        dados = json.loads(resp.split("\n\n")[1])[:-2]
+        url = json.loads(dados[0][2])[1]
+        return url if url.startswith("http") else link_google
+    except Exception as e:
+        print("Nao deu pra pegar o link original:", e)
+        return link_google
+
+
+def foto_da_materia(url):
+    try:
+        pagina = baixar(url, timeout=15)[0][:400000].decode("utf-8", "replace")
+        for padrao in (
+            r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)',
+            r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image',
+            r'<meta[^>]+name=["\']twitter:image["\'][^>]+content=["\']([^"\']+)',
+        ):
+            m = re.search(padrao, pagina, re.I)
+            if m:
+                return html.unescape(m.group(1))
+    except Exception as e:
+        print("Sem foto:", e)
+    return None
+
+
+# ---------- telegram ----------
+def telegram(metodo, dados):
     corpo = urllib.parse.urlencode(dados).encode()
-    req = urllib.request.Request(
-        f"https://api.telegram.org/bot{TOKEN}/sendMessage", data=corpo
-    )
+    req = urllib.request.Request(f"https://api.telegram.org/bot{TOKEN}/{metodo}", data=corpo)
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
         detalhe = e.read().decode(errors="replace")
-        raise SystemExit(f"Telegram recusou a mensagem ({e.code}): {detalhe}")
+        if "chat not found" in detalhe or e.code in (401, 404):
+            raise SystemExit(f"Telegram recusou ({e.code}): {detalhe}")
+        raise RuntimeError(f"Telegram {e.code}: {detalhe}")
 
 
 def esc(t):
     return t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def enviar_noticia(n):
-    # Texto que vai pro WhatsApp (WhatsApp usa *negrito*)
-    texto_wpp = f"🔁 *MERCADO DA BOLA*\n\n{n['titulo']}\n\n🔗 {n['link']}"
-    link_wpp = "https://wa.me/?text=" + urllib.parse.quote(texto_wpp)
+def enviar_noticia(n, etiqueta):
+    link = link_original(n["link"])
+    foto = foto_da_materia(link) if link != n["link"] else None
 
-    # Texto que aparece no Telegram
+    texto_wpp = f"*{etiqueta}*\n\n{n['titulo']}\n\n🔗 {link}"
+    botao = json.dumps({"inline_keyboard": [[{
+        "text": "📲 Enviar no WhatsApp",
+        "url": "https://wa.me/?text=" + urllib.parse.quote(texto_wpp),
+    }]]})
     texto_tg = (
-        f"🔁 <b>MERCADO DA BOLA</b>\n\n{esc(n['titulo'])}\n\n"
-        f"📰 {esc(n['fonte'])} · <a href=\"{esc(n['link'])}\">abrir notícia</a>"
+        f"<b>{esc(etiqueta)}</b>\n\n{esc(n['titulo'])}\n\n"
+        f"📰 {esc(n['fonte'])} · <a href=\"{esc(link)}\">abrir notícia</a>"
     )
-    mandar_telegram(texto_tg, link_wpp)
+
+    if foto:
+        try:
+            telegram("sendPhoto", {"chat_id": CHAT_ID, "photo": foto, "caption": texto_tg,
+                                   "parse_mode": "HTML", "reply_markup": botao})
+            return
+        except RuntimeError as e:
+            print("Foto falhou, mandando so texto:", e)
+    telegram("sendMessage", {"chat_id": CHAT_ID, "text": texto_tg, "parse_mode": "HTML",
+                             "reply_markup": botao})
 
 
+# ---------- historico ----------
 def carregar_vistos():
     if not os.path.exists(ARQUIVO_VISTOS):
-        return None
+        return []
     with open(ARQUIVO_VISTOS, encoding="utf-8") as f:
         return json.load(f)
 
@@ -173,39 +277,47 @@ def salvar_vistos(vistos):
 
 
 def main():
-    noticias = [n for n in ler_noticias() if passa_filtro(n)]
-    vistos = carregar_vistos()
-    primeira_vez = vistos is None
-    vistos = vistos or []
-    ja_vistos = set(vistos)
+    consultas = [
+        # tudo dos 4 de SP
+        "Corinthians OR Timão",
+        "Palmeiras OR Verdão",
+        '"São Paulo" OR SPFC',
+        'Santos OR Peixe',
+        # chegadas confirmadas dos outros grandes
+        "(oficializa OR anuncia OR contratação OR reforço OR assina) ("
+        + " OR ".join(f'"{c}"' for c in GRANDES) + ")",
+    ]
+    noticias = []
+    for c in consultas:
+        try:
+            noticias += ler_feed(busca_google(c))
+        except Exception as e:
+            print("Erro na busca", c, e)
+    noticias.sort(key=lambda n: n["data"])
 
+    vistos = carregar_vistos()
+    ja_vistos = set(vistos)
     novas = []
     for n in noticias:
         chave = chave_titulo(n["titulo"])
         if n["id"] in ja_vistos or chave in ja_vistos:
             continue
-        ja_vistos.add(chave)  # evita a mesma noticia de 2 portais na mesma rodada
-        novas.append(n)
+        ja_vistos.update([n["id"], chave])
+        vistos += [n["id"], chave]
+        etiqueta = classificar(n)
+        if etiqueta:
+            novas.append((n, etiqueta))
 
-    if primeira_vez:
-        # Na primeira execucao manda so as 3 mais recentes, pra nao lotar
-        mandar_telegram("✅ Bot do Mercado da Bola ligado! Aqui vão as últimas notícias:")
-        a_enviar = novas[-3:]
-    else:
-        a_enviar = novas[-MAX_POR_RODADA:]
-
-    for n in a_enviar:
+    enviadas = 0
+    for n, etiqueta in novas[-MAX_POR_RODADA:]:
         try:
-            enviar_noticia(n)
-        except Exception as e:
+            enviar_noticia(n, etiqueta)
+            enviadas += 1
+        except RuntimeError as e:
             print("Erro ao enviar:", n["titulo"], e)
 
-    # marca todas as novas como vistas (mesmo as que nao foram enviadas)
-    for n in novas:
-        vistos.append(n["id"])
-        vistos.append(chave_titulo(n["titulo"]))
     salvar_vistos(vistos)
-    print(f"{len(noticias)} no feed, {len(novas)} novas, {len(a_enviar)} enviadas.")
+    print(f"{len(noticias)} no feed, {len(novas)} novas que passaram no filtro, {enviadas} enviadas.")
 
 
 if __name__ == "__main__":
