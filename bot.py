@@ -257,7 +257,7 @@ def enviar_noticia(n, etiqueta):
             telegram("sendPhoto", {"chat_id": CHAT_ID, "photo": foto, "caption": texto_tg,
                                    "parse_mode": "HTML", "reply_markup": botao})
             return
-        except RuntimeError as e:
+        except Exception as e:
             print("Foto falhou, mandando so texto:", e)
     telegram("sendMessage", {"chat_id": CHAT_ID, "text": texto_tg, "parse_mode": "HTML",
                              "reply_markup": botao})
@@ -313,7 +313,7 @@ def main():
         try:
             enviar_noticia(n, etiqueta)
             enviadas += 1
-        except RuntimeError as e:
+        except Exception as e:
             print("Erro ao enviar:", n["titulo"], e)
 
     salvar_vistos(vistos)
