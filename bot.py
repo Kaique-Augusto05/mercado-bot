@@ -18,17 +18,29 @@ TOKEN = os.environ["TELEGRAM_TOKEN"]
 CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 
 # O que buscar no Google Noticias (pode mudar pela variavel BUSCA no GitHub)
+PORTAIS = [
+    "ge.globo.com", "espn.com.br", "lance.com.br", "uol.com.br/esporte",
+    "gazetaesportiva.com", "terra.com.br/esportes", "cnnbrasil.com.br/esportes",
+    "trivela.com.br", "goal.com", "itatiaia.com.br", "meutimao.com.br",
+    "colunadofla.com", "nosso-palestra.com.br", "torcedores.com",
+]
 BUSCA = os.environ.get("BUSCA") or (
-    '(oficializa OR "anuncia contratação" OR "anuncia a contratação" OR "é oficial" '
-    'OR "anuncia o atacante" OR "anuncia o zagueiro" OR "anuncia o meia" '
-    'OR "anuncia o volante" OR "anuncia o lateral" OR "anuncia o goleiro" '
-    'OR "assina contrato" OR "assina com" OR "here we go") futebol when:1h'
+    "(oficializa OR anuncia OR assina OR contratação OR reforço OR renova) ("
+    + " OR ".join("site:" + p for p in PORTAIS) + ") when:1d"
 )
 
-# So passa noticia cujo TITULO tenha uma dessas palavras (confirmacao oficial)
+# O TITULO precisa ter uma palavra de confirmacao oficial...
 PALAVRAS_OFICIAL = [
     "oficializa", "oficial", "anuncia", "assina", "here we go",
-    "e o novo reforco", "novo reforco", "apresentado", "acerto confirmado",
+    "novo reforco", "apresenta", "acerto confirmado", "e do ", "fecha com",
+    "renova", "confirma",
+]
+# ...E uma palavra de mercado
+PALAVRAS_MERCADO = [
+    "contrat", "reforco", "saida", "renova", "emprest", "acerto", "transfer",
+    "tecnico", "treinador", "atacante", "zagueiro", "meia", "volante",
+    "lateral", "goleiro", "centroavante", "ponta", "jogador", "meiaatacante",
+    "here we go", "venda", "compra", "chega", "dispensa", "rescis",
 ]
 # Descarta titulos de especulacao
 PALAVRAS_BOATO = {
@@ -98,6 +110,8 @@ def passa_filtro(noticia):
     if "?" in bruto:
         return False
     if not any(normalizar(p) in titulo for p in PALAVRAS_OFICIAL):
+        return False
+    if not any(p in titulo for p in PALAVRAS_MERCADO):
         return False
     if PALAVRAS_BOATO & set(titulo.split()):
         return False
