@@ -34,7 +34,7 @@ CLUBES_SP = {
     "Corinthians": {"emoji": "⚫⚪", "nomes": ["corinthians", "timao"]},
     "Palmeiras": {"emoji": "🟢⚪", "nomes": ["palmeiras", "verdao"]},
     "São Paulo": {"emoji": "🔴⚪⚫", "nomes": ["sao paulo", "spfc", "tricolor paulista"]},
-    "Santos": {"emoji": "⚪⚫", "nomes": ["santos", "peixe"]},
+    "Santos": {"emoji": "⚪⚫", "nomes": ["santos", "peixe", "neymar"]},
 }
 
 # Outros grandes: so chegada de jogador confirmada
@@ -154,7 +154,7 @@ def clube_sp(titulo_norm):
     for nome, info in CLUBES_SP.items():
         if nome in ("São Paulo", "Santos") and tem(titulo_norm, NAO_CLUBE):
             continue
-        if nome == "Santos" and tem(titulo_norm, SANTOS_NAO_TIME) and not tem(titulo_norm, ["peixe", "santos fc", "vila belmiro"]):
+        if nome == "Santos" and tem(titulo_norm, SANTOS_NAO_TIME) and not tem(titulo_norm, ["peixe", "santos fc", "vila belmiro", "neymar"]):
             continue
         if tem(titulo_norm, info["nomes"]):
             return nome
@@ -295,7 +295,7 @@ def main():
         "Corinthians OR Timão",
         "Palmeiras OR Verdão",
         '"São Paulo" OR SPFC',
-        '("Santos FC" OR Peixe OR "Vila Belmiro" OR (Santos futebol))',
+        '("Santos FC" OR Peixe OR "Vila Belmiro" OR Neymar OR (Santos futebol))',
         # chegadas confirmadas dos outros grandes
         "(oficializa OR anuncia OR contratação OR reforço OR assina) ("
         + " OR ".join(f'"{c}"' for c in GRANDES) + ")",
