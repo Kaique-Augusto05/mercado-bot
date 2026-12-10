@@ -139,9 +139,22 @@ NAO_CLUBE = ["governo de sao paulo", "estado de sao paulo", "prefeitura de sao p
              "cidade de sao paulo", "prefeitura de santos", "porto de santos"]
 
 
+# Outros esportes: corta (Corinthians, Santos etc. tambem tem basquete, volei...)
+OUTROS_ESPORTES = ["basquete", "nbb", "volei", "voleibol", "futsal", "handebol",
+                   "nba", "superliga", "ginastica", "natacao", "atletismo", "skate",
+                   "esports", "efootball", "e-sports"]
+# "Santos" como sobrenome ou lugar, nao o time
+SANTOS_NAO_TIME = ["dos santos", "de santos", "das santos", "santos dumont",
+                   "todos os santos", "dia de santos", "litoral", "baixada santista"]
+
+
 def clube_sp(titulo_norm):
+    if tem(titulo_norm, OUTROS_ESPORTES):
+        return None
     for nome, info in CLUBES_SP.items():
         if nome in ("São Paulo", "Santos") and tem(titulo_norm, NAO_CLUBE):
+            continue
+        if nome == "Santos" and tem(titulo_norm, SANTOS_NAO_TIME) and not tem(titulo_norm, ["peixe", "santos fc", "vila belmiro"]):
             continue
         if tem(titulo_norm, info["nomes"]):
             return nome
@@ -282,7 +295,7 @@ def main():
         "Corinthians OR Timão",
         "Palmeiras OR Verdão",
         '"São Paulo" OR SPFC',
-        'Santos OR Peixe',
+        '("Santos FC" OR Peixe OR "Vila Belmiro" OR (Santos futebol))',
         # chegadas confirmadas dos outros grandes
         "(oficializa OR anuncia OR contratação OR reforço OR assina) ("
         + " OR ".join(f'"{c}"' for c in GRANDES) + ")",
