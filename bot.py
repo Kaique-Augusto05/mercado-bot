@@ -76,8 +76,8 @@ BOATO = {
 }
 
 ARQUIVO_VISTOS = "vistos.json"
-MAX_POR_RODADA = 8
-MAX_IDADE_MIN = 30   # ignora noticia publicada ha mais de 30 min
+MAX_POR_RODADA = 3   # no maximo 3 por rodada (roda a cada 2 min) pra nao lotar
+MAX_IDADE_MIN = 20   # ignora noticia publicada ha mais de 20 min
 MAX_VISTOS = 1500
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"
 # ============================================================
