@@ -21,12 +21,13 @@ TOKEN = os.environ["TELEGRAM_TOKEN"]
 CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 
 PORTAIS = [
-    "ge.globo.com", "espn.com.br", "lance.com.br", "uol.com.br/esporte",
-    "gazetaesportiva.com", "terra.com.br/esportes", "cnnbrasil.com.br/esportes",
-    "trivela.com.br", "goal.com", "itatiaia.com.br", "meutimao.com.br",
-    "nosso-palestra.com.br", "arquibancadatricolor.com.br", "santosfc.com.br",
-    "corinthians.com.br", "palmeiras.com.br", "saopaulofc.net",
-    "torcedores.com", "colunadofla.com",
+    # portais
+    "ge.globo.com", "uol.com.br/esporte", "gazetaesportiva.com",
+    # sites de clubes / torcedores
+    "meutimao.com.br", "nosso-palestra.com.br", "arquibancadatricolor.com.br",
+    "colunadofla.com", "torcedores.com",
+    # sites oficiais dos clubes
+    "santosfc.com.br", "corinthians.com.br", "palmeiras.com.br", "saopaulofc.net",
 ]
 
 # Os 4 de SP: recebe TUDO. (nomes / apelidos que aparecem nos titulos)
@@ -76,6 +77,7 @@ BOATO = {
 
 ARQUIVO_VISTOS = "vistos.json"
 MAX_POR_RODADA = 8
+MAX_IDADE_MIN = 30   # ignora noticia publicada ha mais de 30 min
 MAX_VISTOS = 1500
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"
 # ============================================================
@@ -105,7 +107,7 @@ def baixar(url, dados=None, headers=None, timeout=20):
 
 
 def busca_google(consulta):
-    q = f"{consulta} ({' OR '.join('site:' + p for p in PORTAIS)}) when:1d"
+    q = f"{consulta} ({' OR '.join('site:' + p for p in PORTAIS)}) when:1h"
     return "https://news.google.com/rss/search?" + urllib.parse.urlencode(
         {"q": q, "hl": "pt-BR", "gl": "BR", "ceid": "BR:pt-419"}
     )
@@ -177,12 +179,56 @@ def chegada_grande(titulo_norm, bruto):
 def classificar(n):
     t = normalizar(n["titulo"])
     sp = clube_sp(t)
+    if sp and eh_jogo(t) and not tem(t, POLEMICA):
+        sp = None  # cobertura de jogo dos 4 de SP: so passa se tiver polemica
     if sp:
         info = CLUBES_SP[sp]
         return f"{info['emoji']} {sp.upper()}"
-    if chegada_grande(t, n["titulo"]):
+    if mercado_geral(t):
         return "🔁 MERCADO DA BOLA"
     return None
+
+
+
+# ---------- mercado geral (estilo pagina de transferencias) ----------
+MERCADO = [
+    "contrat", "reforco", "acerto", "acerta", "fecha com", "assina", "anuncia",
+    "oficializa", "proposta", "oferta", "negocia", "sonda", "interesse",
+    "renova", "renovacao", "emprest", "venda", "vende", "compra", "rescis",
+    "saida", "deixa o", "deixa a", "de saida", "transfer", "mercado",
+    "clausula", "multa rescisoria", "here we go", "chega", "apresentado",
+    "novo tecnico", "novo treinador", "demit", "dispensa", "retorno",
+]
+
+
+def mercado_geral(t):
+    if tem(t, OUTROS_ESPORTES):
+        return False
+    return tem(t, MERCADO)
+
+
+# ---------- jogo dos 4 de SP (nao quer, so se tiver polemica) ----------
+JOGO = [
+    "escalacao", "escalado", "provavel time", "onde assistir", "ao vivo",
+    "minuto a minuto", "tempo real", "gols de", "melhores momentos", "placar",
+    "resultado", "vence", "venceu", "vitoria", "perde", "perdeu", "derrota",
+    "empata", "empatou", "empate", "goleia", "goleada", "atuacoes", "notas",
+    "pre jogo", "pos jogo", "classificacao", "tabela", "rodada", "palpite",
+    "odds", "horario", "transmissao", "relacionados", "desfalques",
+    "x corinthians", "x palmeiras", "x sao paulo", "x santos",
+    "corinthians x", "palmeiras x", "sao paulo x", "santos x",
+]
+POLEMICA = [
+    "briga", "confusao", "polemica", "polemico", "expuls", "cartao vermelho",
+    "racismo", "racista", "injuria", "agressao", "agride", "ameaca", "revolta",
+    "protesto", "invasao", "invade", "var", "arbitragem", "arbitro", "juiz",
+    "penalti polemico", "stjd", "punicao", "punido", "denuncia", "xinga",
+    "bate boca", "discussao", "vaia", "crise", "torcida organizada", "pancadaria",
+]
+
+
+def eh_jogo(t):
+    return tem(t, JOGO)
 
 
 # ---------- link original + foto ----------
@@ -297,8 +343,8 @@ def main():
         '"São Paulo" OR SPFC',
         '("Santos FC" OR Peixe OR "Vila Belmiro" OR Neymar OR (Santos futebol))',
         # chegadas confirmadas dos outros grandes
-        "(oficializa OR anuncia OR contratação OR reforço OR assina) ("
-        + " OR ".join(f'"{c}"' for c in GRANDES) + ")",
+        "(contratação OR reforço OR proposta OR negocia OR acerto OR renova OR "
+        "empréstimo OR transferência OR \"mercado da bola\" OR oficializa OR anuncia)",
     ]
     noticias = []
     for c in consultas:
@@ -311,7 +357,11 @@ def main():
     vistos = carregar_vistos()
     ja_vistos = set(vistos)
     novas = []
+    import time
+    agora = time.time()
     for n in noticias:
+        if n["data"] and agora - n["data"] > MAX_IDADE_MIN * 60:
+            continue  # noticia velha: nao manda
         chave = chave_titulo(n["titulo"])
         if n["id"] in ja_vistos or chave in ja_vistos:
             continue
